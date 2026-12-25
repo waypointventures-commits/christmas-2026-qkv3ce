@@ -139,19 +139,28 @@ h1 { font-family: var(--font-display); font-weight: 400; font-size: clamp(34px, 
   -webkit-touch-callout: default; user-select: auto;
 }
 .keep p { margin: 0; max-width: 34ch; text-align: center; color: var(--gold); font-style: italic; }
-.bar { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 0 16px; }
-.bar button {
-  font: inherit; color: var(--paper); background: transparent;
-  border: 1px solid rgba(220,182,112,.6); border-radius: 999px;
-  min-width: 88px; padding: 8px 18px; cursor: pointer;
+.slide { cursor: pointer; }
+.sheet, .keep img { cursor: auto; }
+.swipe-hint {
+  margin: 4px 0 0; font-family: var(--font-hand); font-size: 24px; line-height: 1; color: var(--gold);
+  transition: opacity .5s ease; animation: drift 2.2s ease-in-out infinite;
 }
-.bar button:hover:not(:disabled) { background: rgba(220,182,112,.15); }
-.bar button:disabled { opacity: .3; cursor: default; }
-.count { min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; color: var(--gold); }
+@keyframes drift { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(8px); } }
+#inside.moved .swipe-hint { opacity: 0; }
+.dots { display: flex; justify-content: center; gap: 9px; padding: 6px 0 4px; }
+.dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--gold); opacity: .28; transition: opacity .3s ease, transform .3s ease; }
+.dots i.on { opacity: 1; transform: scale(1.5); }
+.music {
+  position: absolute; top: 10px; right: 12px; z-index: 2;
+  width: 40px; height: 40px; border-radius: 50%; cursor: pointer;
+  border: 1px solid rgba(220,182,112,.45); background: rgba(14,39,33,.5);
+  color: var(--gold); font-size: 20px; line-height: 1;
+}
+.music[aria-pressed="false"] { opacity: .5; text-decoration: line-through; }
 button:focus-visible, .strip:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .seal { animation: none; }
+  .seal, .swipe-hint { animation: none; }
   .env-flap, .env-letter, .scene { transition-duration: .01s; }
   .env.open .env-letter { transition-delay: 0s; }
 }
@@ -162,7 +171,7 @@ button:focus-visible, .strip:focus-visible { outline: 2px solid var(--gold); out
 
 <main id="cover" class="scene">
   <div class="cover-top">
-    <span class="eyebrow">Christmas 2026</span>
+    <span class="eyebrow" id="coverEyebrow"></span>
     <h1 id="coverLine"></h1>
   </div>
   <div class="env" id="env">
@@ -177,11 +186,8 @@ button:focus-visible, .strip:focus-visible { outline: 2px solid var(--gold); out
 
 <main id="inside" class="scene" hidden>
   <div class="strip" id="strip" tabindex="0" aria-label="Card pages"></div>
-  <nav class="bar" aria-label="Card pages">
-    <button type="button" id="prev">Back</button>
-    <span class="count" id="count" aria-live="polite"></span>
-    <button type="button" id="next">Next</button>
-  </nav>
+  <button class="music" id="music" type="button" aria-pressed="false" aria-label="Music">&#9834;</button>
+  <div class="dots" id="dots" aria-hidden="true"></div>
 </main>
 
 <script>
@@ -193,7 +199,9 @@ button:focus-visible, .strip:focus-visible { outline: 2px solid var(--gold); out
 const CARD = {
   to: "Li Kee",
   from: "Way Sern",
+  coverEyebrow: "Merry Christmas",
   coverLine: "For you, my love",
+  keepsakeTitle: "Our story so far",
   coverFrom: "From your favourite tree",
   keepsakeTop: "Li Kee & Way Sern",
   year: "2026",
@@ -220,6 +228,7 @@ const css = getComputedStyle(document.documentElement);
 const token = (n) => css.getPropertyValue(n).trim();
 
 document.querySelectorAll("[data-to]").forEach((el) => { el.textContent = CARD.to; });
+$("coverEyebrow").textContent = CARD.coverEyebrow;
 $("coverLine").textContent = CARD.coverLine;
 $("coverFrom").textContent = CARD.coverFrom;
 
@@ -264,6 +273,7 @@ CARD.photos.forEach((p, i) => {
   img.src = photoSrc[i]; img.alt = p.caption; img.draggable = false;
   fig.append(img, el("figcaption", "", p.caption));
   slide.append(fig);
+  if (i === 0) slide.append(el("p", "swipe-hint", "swipe for more"));
   strip.append(slide);
 });
 {
@@ -280,7 +290,7 @@ CARD.photos.forEach((p, i) => {
 const keepImg = el("img");
 {
   const slide = el("section", "slide keep");
-  keepImg.alt = "Our Christmas " + CARD.year + " keepsake picture";
+  keepImg.alt = CARD.keepsakeTitle + ", a keepsake picture";
   slide.append(
     el("h2", "", "One to keep"),
     keepImg,
@@ -297,17 +307,21 @@ function go(i, instant) {
   strip.scrollTo({ left: index * strip.clientWidth, behavior: instant || reduceMotion ? "auto" : "smooth" });
   paintBar();
 }
+const dots = $("dots");
+for (let i = 0; i < total; i++) dots.append(el("i"));
 function paintBar() {
-  $("count").textContent = (index + 1) + " / " + total;
-  $("prev").disabled = index === 0;
-  $("next").disabled = index === total - 1;
+  [...dots.children].forEach((d, i) => d.classList.toggle("on", i === index));
+  if (index > 0) $("inside").classList.add("moved");
 }
+// Tap the right side of a page to go on, the left edge to go back.
+strip.addEventListener("click", (e) => {
+  if (e.target.closest(".sheet, .keep img")) return;
+  go(index + (e.clientX < innerWidth * 0.3 ? -1 : 1));
+});
 strip.addEventListener("scroll", () => {
   const i = Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth));
   if (i !== index) { index = i; paintBar(); }
 }, { passive: true });
-$("prev").addEventListener("click", () => go(index - 1));
-$("next").addEventListener("click", () => go(index + 1));
 addEventListener("keydown", (e) => {
   if ($("inside").hidden) return;
   if (e.key === "ArrowRight") { e.preventDefault(); go(index + 1); }
@@ -328,8 +342,79 @@ function showInside(startAt) {
 $("seal").addEventListener("click", () => {
   $("env").classList.add("open");
   $("cover").classList.add("opening");
+  setMusic(true);
   setTimeout(() => $("cover").classList.add("leaving"), reduceMotion ? 0 : 1500);
   setTimeout(() => showInside(0), reduceMotion ? 50 : 2100);
+});
+
+/* ---------- Music: "Silent Night" as a music box, made in the browser ---------- */
+const BEAT = 0.72;                                   // seconds per beat, three beats to a bar
+const HZ = { C3: 130.81, E3: 164.81, F3: 174.61, G3: 196.0, A3: 220.0, B3: 246.94, C4: 261.63, D4: 293.66,
+  E4: 329.63, F4: 349.23, G4: 392.0, A4: 440.0, B4: 493.88, C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46 };
+const TUNE = [
+  ["G4", 1.5], ["A4", 0.5], ["G4", 1], ["E4", 3], ["G4", 1.5], ["A4", 0.5], ["G4", 1], ["E4", 3],
+  ["D5", 2], ["D5", 1], ["B4", 3], ["C5", 2], ["C5", 1], ["G4", 3],
+  ["A4", 2], ["A4", 1], ["C5", 1.5], ["B4", 0.5], ["A4", 1], ["G4", 1.5], ["A4", 0.5], ["G4", 1], ["E4", 3],
+  ["A4", 2], ["A4", 1], ["C5", 1.5], ["B4", 0.5], ["A4", 1], ["G4", 1.5], ["A4", 0.5], ["G4", 1], ["E4", 3],
+  ["D5", 2], ["D5", 1], ["F5", 1.5], ["D5", 0.5], ["B4", 1], ["C5", 3], ["E5", 3],
+  ["C5", 1], ["G4", 1], ["E4", 1], ["G4", 1.5], ["F4", 0.5], ["D4", 1], ["C4", 3], [null, 3]
+];
+const CHORD = { C: ["C3", "E3", "G3"], G: ["G3", "B3", "D4"], F: ["F3", "A3", "C4"] };
+const BARS = "C C C C G G C C F F C C F F C C G G C C C G C C".split(" ");
+const LOOP = BARS.length * 3 * BEAT;
+const music = { ctx: null, out: null, on: false, next: 0 };
+
+function pluck(freq, t, vol, len) {
+  const { ctx, out } = music;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  g.connect(out);
+  [[1, 1], [2, 0.22], [3, 0.06]].forEach(([mult, level]) => {
+    const o = ctx.createOscillator(), og = ctx.createGain();
+    o.type = "sine"; o.frequency.value = freq * mult; og.gain.value = level;
+    o.connect(og); og.connect(g); o.start(t); o.stop(t + len + 0.05);
+  });
+}
+function scheduleLoop(t0) {
+  let beat = 0;
+  TUNE.forEach(([note, beats]) => {
+    if (note) pluck(HZ[note] * 2, t0 + beat * BEAT, 0.2, Math.max(1.6, beats * BEAT * 1.4));
+    beat += beats;
+  });
+  BARS.forEach((name, bar) => CHORD[name].forEach((note, i) =>
+    pluck(HZ[note], t0 + (bar * 3 + i) * BEAT, 0.07, 2.2)));
+}
+function setMusic(on) {
+  try {
+    if (on && !music.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (navigator.audioSession) navigator.audioSession.type = "playback";   // play even on silent mode (newer iPhones)
+      const ctx = music.ctx = new AC();
+      const out = music.out = ctx.createGain(); out.gain.value = 0.55;
+      const echo = ctx.createDelay(), back = ctx.createGain(), wet = ctx.createGain();
+      echo.delayTime.value = 0.36; back.gain.value = 0.28; wet.gain.value = 0.3;
+      out.connect(ctx.destination); out.connect(echo); echo.connect(back); back.connect(echo);
+      echo.connect(wet); wet.connect(ctx.destination);
+      music.next = ctx.currentTime + 0.9;
+      setInterval(() => {                               // keep one loop queued ahead of the clock
+        if (music.on && music.next - ctx.currentTime < 2) { scheduleLoop(music.next); music.next += LOOP; }
+      }, 400);
+      scheduleLoop(music.next); music.next += LOOP;
+    }
+    if (!music.ctx) return;
+    music.on = on;
+    if (on) music.ctx.resume(); else music.ctx.suspend();
+  } catch (e) { music.on = false; }
+  $("music").setAttribute("aria-pressed", String(music.on));
+  $("music").setAttribute("aria-label", music.on ? "Turn music off" : "Turn music on");
+}
+$("music").addEventListener("click", () => setMusic(!music.on));
+document.addEventListener("visibilitychange", () => {
+  if (!music.ctx || !music.on) return;
+  if (document.hidden) music.ctx.suspend(); else music.ctx.resume();
 });
 
 /* ---------- The keepsake picture (1080 x 1350) ---------- */
@@ -386,7 +471,7 @@ async function buildKeepsake() {
   x.fillStyle = token("--gold"); x.font = '700 52px "Caveat", cursive';
   x.fillText(CARD.keepsakeTop, W / 2, 118);
   x.fillStyle = token("--paper"); x.font = '400 78px "Young Serif", Georgia, serif';
-  x.fillText("Christmas " + CARD.year, W / 2, 200);
+  x.fillText(CARD.keepsakeTitle, W / 2, 200);
 
   // polaroids in a grid, last row centred
   const n = imgs.length;
@@ -412,9 +497,11 @@ async function buildKeepsake() {
 
   x.fillStyle = token("--paper"); x.font = 'italic 400 38px "Newsreader", Georgia, serif';
   const lines = wrap(x, CARD.keepsakeLine, W - 240).slice(0, 3);
-  lines.forEach((l, i) => x.fillText(l, W / 2, 1110 + i * 50 - (lines.length - 1) * 25 + 25));
+  lines.forEach((l, i) => x.fillText(l, W / 2, 1090 + i * 50 - (lines.length - 1) * 25 + 25));
   x.fillStyle = token("--gold"); x.font = '700 58px "Caveat", cursive';
-  x.fillText(CARD.signoff + " " + CARD.from, W / 2, 1268);
+  x.fillText(CARD.signoff + " " + CARD.from, W / 2, 1238);
+  x.font = 'italic 400 28px "Newsreader", Georgia, serif';
+  x.fillText("Christmas " + CARD.year, W / 2, 1286);
 
   keepImg.src = c.toDataURL("image/jpeg", 0.92);
 }
