@@ -347,7 +347,7 @@ $("seal").addEventListener("click", () => {
   setTimeout(() => showInside(0), reduceMotion ? 50 : 2100);
 });
 
-/* ---------- Music: "Silent Night" as a music box, made in the browser ---------- */
+/* ---------- Music: "Silent Night" on a soft piano, made in the browser ---------- */
 const BEAT = 0.72;                                   // seconds per beat, three beats to a bar
 const HZ = { C3: 130.81, E3: 164.81, F3: 174.61, G3: 196.0, A3: 220.0, B3: 246.94, C4: 261.63, D4: 293.66,
   E4: 329.63, F4: 349.23, G4: 392.0, A4: 440.0, B4: 493.88, C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46 };
@@ -364,27 +364,45 @@ const BARS = "C C C C G G C C F F C C F F C C G G C C C G C C".split(" ");
 const LOOP = BARS.length * 3 * BEAT;
 const music = { ctx: null, out: null, on: false, next: 0 };
 
+// One soft piano note: a quick felt-hammer attack, a warm body, a long fade.
 function pluck(freq, t, vol, len) {
   const { ctx, out } = music;
-  const g = ctx.createGain();
+  const g = ctx.createGain(), tone = ctx.createBiquadFilter();
   g.gain.setValueAtTime(0.0001, t);
-  g.gain.linearRampToValueAtTime(vol, t + 0.012);
+  g.gain.linearRampToValueAtTime(vol, t + 0.02);
+  g.gain.exponentialRampToValueAtTime(vol * 0.4, t + 0.45);
   g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-  g.connect(out);
-  [[1, 1], [2, 0.22], [3, 0.06]].forEach(([mult, level]) => {
+  tone.type = "lowpass"; tone.Q.value = 0.5;
+  tone.frequency.setValueAtTime(Math.min(3200, freq * 5), t);
+  tone.frequency.exponentialRampToValueAtTime(Math.min(1400, freq * 2.5), t + 0.6);
+  g.connect(tone); tone.connect(out);
+  [["triangle", 1, 0, 1], ["triangle", 1, 5, 0.5], ["sine", 2, 0, 0.28], ["sine", 3, 0, 0.1]].forEach(([type, mult, cents, level]) => {
     const o = ctx.createOscillator(), og = ctx.createGain();
-    o.type = "sine"; o.frequency.value = freq * mult; og.gain.value = level;
+    o.type = type; o.frequency.value = freq * mult; o.detune.value = cents; og.gain.value = level;
     o.connect(og); og.connect(g); o.start(t); o.stop(t + len + 0.05);
   });
 }
 function scheduleLoop(t0) {
   let beat = 0;
   TUNE.forEach(([note, beats]) => {
-    if (note) pluck(HZ[note] * 2, t0 + beat * BEAT, 0.2, Math.max(1.6, beats * BEAT * 1.4));
+    if (note) pluck(HZ[note], t0 + beat * BEAT, 0.2, Math.max(2.4, beats * BEAT * 1.7));
     beat += beats;
   });
   BARS.forEach((name, bar) => CHORD[name].forEach((note, i) =>
-    pluck(HZ[note], t0 + (bar * 3 + i) * BEAT, 0.07, 2.2)));
+    pluck(HZ[note], t0 + (bar * 3 + i) * BEAT, i ? 0.055 : 0.085, 3)));
+}
+// Output chain: the notes, plus a soft room so they ring like a piano in a quiet hall.
+function buildChain(ctx) {
+  const out = ctx.createGain(); out.gain.value = 1.1;
+  const room = ctx.createConvolver(), wet = ctx.createGain();
+  const n = Math.floor(ctx.sampleRate * 2.6), ir = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+  }
+  room.buffer = ir; wet.gain.value = 0.22;
+  out.connect(ctx.destination); out.connect(room); room.connect(wet); wet.connect(ctx.destination);
+  return out;
 }
 function setMusic(on) {
   try {
@@ -393,11 +411,7 @@ function setMusic(on) {
       if (!AC) return;
       if (navigator.audioSession) navigator.audioSession.type = "playback";   // play even on silent mode (newer iPhones)
       const ctx = music.ctx = new AC();
-      const out = music.out = ctx.createGain(); out.gain.value = 0.55;
-      const echo = ctx.createDelay(), back = ctx.createGain(), wet = ctx.createGain();
-      echo.delayTime.value = 0.36; back.gain.value = 0.28; wet.gain.value = 0.3;
-      out.connect(ctx.destination); out.connect(echo); echo.connect(back); back.connect(echo);
-      echo.connect(wet); wet.connect(ctx.destination);
+      music.out = buildChain(ctx);
       music.next = ctx.currentTime + 0.9;
       setInterval(() => {                               // keep one loop queued ahead of the clock
         if (music.on && music.next - ctx.currentTime < 2) { scheduleLoop(music.next); music.next += LOOP; }
